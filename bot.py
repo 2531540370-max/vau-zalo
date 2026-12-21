@@ -12,7 +12,7 @@ def save(file,data):
     tmp.write_text(json.dumps(data),encoding='utf8')
     tmp.replace(file)
 
-def parse(page,now):
+def parse(page,now,details=False):
     cards=re.findall(r'<a\b[^>]*href="(/events/[\w-]+)"[^>]*>(.*?)</a>',page,re.S)
     if not cards and ('Danh sách sự kiện' not in page or '/events/' in page):
         raise ValueError('Kiểm tra lại cấu trúc trang VAU')
@@ -28,6 +28,11 @@ def parse(page,now):
         used,total=[int(re.sub(r'\D','',x)) for x in count.groups()]
         title=s.split('Học kỳ')[0].strip()[:220]
         left=max(0,total-used)
+        if details:
+            times = re.findall(r'\d\d/\d\d/\d{4} \d\d:\d\d', s.partition('Thời gian đăng ký')[0])
+            yield path, dict(title=title, left=left, total=total, used=used,
+                             end=end.isoformat(), start=times[-2] if len(times)>=2 else '')
+            continue
         yield path,left,f'{title}\nCòn {left} chỗ • Đã đăng ký {used}/{total}\nHạn đăng ký {dates[1]} (giờ VN)\n{BASE}{path}'
 
 def zalo(token,method,body):
