@@ -1,0 +1,29 @@
+name: VAU Zalo
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: vau-monitor
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - run: python3 check.py
+        env:
+          ZALO_TOKEN: ${{ secrets.ZALO_TOKEN }}
+          ZALO_CHAT: ${{ secrets.ZALO_CHAT }}
+          FIRST: ${{ github.event_name == 'workflow_dispatch' }}
+      - if: always() && hashFiles('events.json') != ''
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add events.json
+          git diff --cached --quiet || (git commit -m "Update VAU counts" && git push)
