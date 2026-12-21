@@ -3,55 +3,44 @@ import os
 from datetime import datetime
 from urllib.request import urlopen
 
-from bot import BASE, STATE, VN, parse, reason, save, zalo
+from bot import BASE, STATE, VN, parse, save, zalo
 
 
-def notice(path, event, label):
-    deadline = datetime.fromisoformat(event['end']).strftime('%H:%M • %d/%m/%Y')
+def notice(path, event, closed=False):
+    deadline = datetime.fromisoformat(event['end']).astimezone(VN).strftime('%H:%M • %d/%m/%Y')
     title = event['title']
-    if label == 'closed':
-        return f'🔒 VAU • ĐÃ ĐÓNG ĐĂNG KÝ\n{title}\n\nĐã hết hạn lúc {deadline} (giờ VN)'
-    left = event['left']
-    icon = '🔴' if not left else '🟠' if label == 'Sắp hết chỗ' else '🟢'
-    seats = f'Còn {left} chỗ' if left else 'Hết chỗ'
-    lines = [f'{icon} VAU • {seats}', title, '', label.upper(),
-             f"👥 Đã đăng ký {event['used']}/{event['total']}",
+    if closed:
+        return f'🔒 VAU • ĐÃ ĐÓNG ĐĂNG KÝ\n{title}\n\nHết hạn lúc {deadline} (giờ VN)'
+    lines = ['🟢 VAU • ĐANG MỞ ĐĂNG KÝ', title, '',
+             f"👥 Còn {event['left']} chỗ · Đã đăng ký {event['used']}/{event['total']}",
              f'⏳ Hạn đăng ký  {deadline}']
-    if event['start']:
+    if event.get('start'):
         lines.append('📅 Bắt đầu  ' + event['start'])
-    lines.extend(['', '👉 Đăng ký tại VAU' if left else 'Xem sự kiện', BASE + path])
+    lines.extend(['', '👉 Đăng ký tại VAU', BASE + path])
     return '\n'.join(lines)
 
 
-def update(events, state, now, send, manual=False):
-    sent = 0
+def update(events, state, now, send):
     for path, event in events.items():
         prev = state.get(path)
-        if isinstance(prev, dict):
-            label = reason(prev['left'], event['left'])
-            if prev['end'] != event['end'] and not label:
-                label = 'Thay đổi hạn đăng ký'
-        else:
-            # Upgrade the old integer record with a first formatted notice.
-            label = reason(None, event['left'])
-        if label or manual:
-            send(notice(path, event, label or reason(None, event['left'])))
-            sent += 1
-        if prev != event:
+        # A full event is not a closed registration. Only announce it if
+        # it becomes available and has never been announced before.
+        if prev is None and not event['left']:
+            continue
+        if prev is None:
+            send(notice(path, event))
+        if not isinstance(prev, dict) or prev['end'] != event['end'] or prev['title'] != event['title']:
             state[path] = event
             save(STATE, state)
 
-    # A missing card alone does not prove closure. Wait for its saved deadline.
+    # The listing may omit an event temporarily. Use its last known deadline.
     for path, prev in list(state.items()):
         if path in events or not isinstance(prev, dict):
             continue
         if now >= datetime.fromisoformat(prev['end']):
-            send(notice(path, prev, 'closed'))
+            send(notice(path, prev, closed=True))
             del state[path]
             save(STATE, state)
-            sent += 1
-    if manual and not sent:
-        send('VAU • Chưa tìm thấy sự kiện đang mở đăng ký.\n' + BASE + '/events')
 
 
 def run():
@@ -68,7 +57,7 @@ def run():
     def send(text):
         zalo(token, 'sendMessage', {'chat_id': chat, 'text': text})
 
-    update(events, state, now, send, os.getenv('FIRST') == 'true')
+    update(events, state, now, send)
 
 
 if __name__ == '__main__':
