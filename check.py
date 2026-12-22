@@ -3,35 +3,41 @@ import os
 from datetime import datetime
 from urllib.request import urlopen
 
-from bot import BASE, STATE, VN, parse, save, zalo
+from bot import BASE, STATE, VN, parse, save
+from health import channel, read_retry, send
 
 
 def notice(path, event, closed=False):
-    deadline = datetime.fromisoformat(event['end']).astimezone(VN).strftime('%H:%M • %d/%m/%Y')
-    title = event['title']
-    if closed:
-        return f'🔒 VAU • ĐÃ ĐÓNG ĐĂNG KÝ\n{title}\n\nHết hạn lúc {deadline} (giờ VN)'
-    lines = ['🟢 VAU • ĐANG MỞ ĐĂNG KÝ', title, '',
-             f"👥 Còn {event['left']} chỗ · Đã đăng ký {event['used']}/{event['total']}",
-             f'⏳ Hạn đăng ký  {deadline}']
+    end = datetime.fromisoformat(event['end']).astimezone(VN).strftime('%d/%m/%Y %H:%M')
+    soon = event.get('phase') == 'soon'
+    status = '🔒 ĐÃ ĐÓNG ĐĂNG KÝ' if closed else '🟠 SẮP MỞ ĐĂNG KÝ' if soon else '🟢 ĐANG MỞ ĐĂNG KÝ'
+    lines = ['VAU • ' + status, event['title'], '']
+    registration = event.get('registration')
+    lines.append('📝 Thời gian đăng ký\n' + (registration+' – '+end if registration else 'Đến '+end))
     if event.get('start'):
-        lines.append('📅 Bắt đầu  ' + event['start'])
-    lines.extend(['', '👉 Đăng ký tại VAU', BASE + path])
+        lines.append('📅 Thời gian diễn ra\n' + ' – '.join(filter(None,[event['start'],event.get('finish')])))
+    if not closed:
+        lines.append(f"👥 Chỉ tiêu: {event['total']}" if soon else f"👥 Còn {event['left']} chỗ · Đã đăng ký {event['used']}/{event['total']}")
+        lines.extend(['', 'Xem sự kiện' if soon else 'Đăng ký tại VAU', BASE+path])
     return '\n'.join(lines)
 
 
 def update(events, state, now, send):
     for path, event in events.items():
         prev = state.get(path)
-        # A full event is not a closed registration. Only announce it if
-        # it becomes available and has never been announced before.
-        if prev is None and not event['left']:
+        phase = event.get('phase','open')
+        old = prev.get('phase','open') if isinstance(prev,dict) else 'open' if prev is not None else None
+        if phase=='open' and not event['left'] and old!='open':
+            if old=='soon' and prev['end']!=event['end']:
+                state[path]={**event,'phase':'soon'}
+                save(STATE,state)
             continue
-        if prev is None:
-            send(notice(path, event))
-        if not isinstance(prev, dict) or prev['end'] != event['end'] or prev['title'] != event['title']:
-            state[path] = event
-            save(STATE, state)
+        if phase!=old:
+            send(notice(path,event))
+        fields=('phase','title','registration','end','start','finish')
+        if not isinstance(prev,dict) or any(prev.get(k)!=event.get(k) for k in fields):
+            state[path]=event
+            save(STATE,state)
 
     # The listing may omit an event temporarily. Use its last known deadline.
     for path, prev in list(state.items()):
@@ -48,16 +54,24 @@ def run():
     if not token or not chat:
         raise RuntimeError('Thiếu ZALO_TOKEN hoặc ZALO_CHAT')
     state = json.loads(STATE.read_text()) if STATE.exists() else {}
-    with urlopen(BASE + '/events', timeout=25) as response:
-        page = response.read().decode()
+    channel('getMe')
+    def fetch():
+        with urlopen(BASE + '/events', timeout=20) as response:
+            return response.read().decode()
+    page = read_retry(fetch)
     now = datetime.now(VN)
     events = dict(parse(page, now, details=True))
-    print('Số sự kiện trong hạn', len(events))
-
-    def send(text):
-        zalo(token, 'sendMessage', {'chat_id': chat, 'text': text})
+    print('Số sự kiện đang hoặc sắp mở', len(events))
 
     update(events, state, now, send)
+    today = now.date().isoformat()
+    if now.hour >= 7 and state.get('_daily') != today:
+        soon = sum(e['phase']=='soon' for e in events.values())
+        available = sum(e['phase']=='open' and e['left']>0 for e in events.values())
+        send(f'🟢 VAU • {now:%H:%M %d/%m}\nĐã kiểm tra trang rèn luyện.\nSắp mở: {soon} · Đang mở: {len(events)-soon} · Còn chỗ: {available}')
+        state['_daily'] = today
+        save(STATE, state)
+    print('SCAN_OK VAU', now.isoformat())
 
 
 if __name__ == '__main__':
