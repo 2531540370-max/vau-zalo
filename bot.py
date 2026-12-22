@@ -24,14 +24,18 @@ def parse(page,now,details=False):
             print('Không đọc được dữ liệu',path)
             continue
         start,end=[datetime.strptime(d,'%d/%m/%Y %H:%M').replace(tzinfo=VN) for d in dates[:2]]
-        if not start<=now<end or 'ĐANG MỞ ĐĂNG KÝ' not in s.upper(): continue
+        upcoming = now < start and 'SẮP MỞ ĐĂNG KÝ' in s.upper()
+        opened = start <= now < end and 'ĐANG MỞ ĐĂNG KÝ' in s.upper()
+        if not (opened or (details and upcoming)): continue
         used,total=[int(re.sub(r'\D','',x)) for x in count.groups()]
         title=s.split('Học kỳ')[0].strip()[:220]
         left=max(0,total-used)
         if details:
             times = re.findall(r'\d\d/\d\d/\d{4} \d\d:\d\d', s.partition('Thời gian đăng ký')[0])
             yield path, dict(title=title, left=left, total=total, used=used,
-                             end=end.isoformat(), start=times[-2] if len(times)>=2 else '')
+                             end=end.isoformat(), start=times[-2] if len(times)>=2 else '',
+                             finish=times[-1] if len(times)>=2 else '',
+                             registration=dates[0], phase='soon' if upcoming else 'open')
             continue
         yield path,left,f'{title}\nCòn {left} chỗ • Đã đăng ký {used}/{total}\nHạn đăng ký {dates[1]} (giờ VN)\n{BASE}{path}'
 
